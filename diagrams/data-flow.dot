@@ -1,0 +1,110 @@
+// Sequence-style data flow diagram — left to right, time flows top to bottom.
+// Each cluster represents a system boundary. Numbered edges show ordering.
+digraph rightsizer_dataflow {
+  rankdir=LR;
+  graph [
+    fontname="Helvetica",
+    bgcolor="#fafafa",
+    pad="0.6",
+    nodesep="0.4",
+    ranksep="1.2",
+    splines=polyline
+  ];
+  node [fontname="Helvetica", fontsize=10, style="filled,rounded", shape=box, margin="0.18,0.10"];
+  edge [fontname="Helvetica", fontsize=9];
+
+  // ── Swim-lane nodes (invisible, force column positions) ───────────────────
+  // We use rank= same groups to approximate swim lanes.
+
+  // Actors / entry points
+  evb_node    [label="EventBridge\nScheduler",     fillcolor="#bbdefb", color="#1565c0"];
+  s3_late_evt [label="S3 Event\n(new Parquet file)", fillcolor="#c8e6c9", color="#388e3c"];
+
+  // Queue layer
+  sqs_jobs_n  [label="SQS\nAnalysis Jobs",         fillcolor="#ffe082", color="#f57f17"];
+  sqs_late_n  [label="SQS\nLate Data",              fillcolor="#ffe082", color="#f57f17"];
+
+  // Orchestration
+  sfn_n       [label="Step Functions\nExpress Workflow", fillcolor="#90caf9", color="#1565c0"];
+
+  // Compute
+  lam_eng_n   [label="Lambda\nAnalysis Engine",    fillcolor="#bbdefb", color="#1565c0"];
+  lam_wrt_n   [label="Lambda\nRec. Writer",        fillcolor="#bbdefb", color="#1565c0"];
+  lam_late_n  [label="Lambda\nLate Data Handler",  fillcolor="#bbdefb", color="#1565c0"];
+  lam_api_n   [label="Lambda\nAPI Handler",        fillcolor="#ffe0b2", color="#e65100"];
+
+  // Data stores
+  athena_n    [label="Athena\n(.sync query)",       fillcolor="#c8e6c9", color="#388e3c"];
+  s3_res_n    [label="S3\nAthena Results",          fillcolor="#c8e6c9", color="#388e3c"];
+  ddb_idem_n  [label="DynamoDB\nIdempotency",       fillcolor="#e1bee7", color="#6a1b9a"];
+  ddb_state_n [label="DynamoDB\nProcessing State",  fillcolor="#e1bee7", color="#6a1b9a"];
+  ddb_rec_n   [label="DynamoDB\nRecommendations",   fillcolor="#e1bee7", color="#6a1b9a"];
+  firehose_n  [label="Kinesis\nFirehose\n(feedback)",  fillcolor="#ffccbc", color="#bf360c"];
+  s3_fb_n     [label="S3\nFeedback\n(Parquet)",       fillcolor="#c8e6c9", color="#388e3c"];
+
+  // Client
+  client_n    [label="Client\n(UI / CLI)", shape=ellipse, fillcolor="#eceff1", color="#607d8b"];
+
+  // ── HAPPY PATH: scheduled analysis ───────────────────────────────────────
+
+  subgraph cluster_happy {
+    label="Happy Path — Scheduled Analysis";
+    style="dashed";
+    color="#1565c0";
+    fontsize=11;
+
+    evb_node -> sqs_jobs_n [label="1  enqueue {customer_id, window}"];
+    sqs_jobs_n -> sfn_n    [label="2  start execution\n(trigger reads watermark + builds window/SQL)"];
+    sfn_n -> ddb_idem_n    [label="3  conditional PutItem\n(lock or detect duplicate)"];
+    sfn_n -> athena_n      [label="4  startQueryExecution (.sync)"];
+    athena_n -> s3_res_n   [label="5  write CSV results"];
+    sfn_n -> lam_eng_n     [label="6  invoke with QueryExecutionId"];
+    lam_eng_n -> s3_res_n  [label="7  read CSV"];
+    lam_eng_n -> sfn_n     [label="8  return recommendations[]"];
+    sfn_n -> lam_wrt_n     [label="9  invoke with recommendations[]"];
+    lam_wrt_n -> ddb_rec_n [label="10 BatchWriteItem\n(ConditionExpression — idempotent)"];
+    sfn_n -> ddb_state_n   [label="11 UpdateItem watermark"];
+    sfn_n -> ddb_idem_n    [label="12 UpdateItem → COMPLETE"];
+  }
+
+  // ── LATE DATA PATH ───────────────────────────────────────────────────────
+
+  subgraph cluster_late {
+    label="Late Data Path";
+    style="dashed";
+    color="#f57f17";
+    fontsize=11;
+
+    s3_late_evt -> sqs_late_n  [label="A  S3 notification\n(new object in data lake)"];
+    sqs_late_n -> lam_late_n   [label="B  trigger"];
+    lam_late_n -> ddb_state_n  [label="C  GetItem watermark\n(is file within 48h?)"];
+    lam_late_n -> sqs_jobs_n   [label="D  enqueue reprocess job\n(dedup ID = S3 ETag)"];
+  }
+
+  // ── FEEDBACK PATH ────────────────────────────────────────────────────────
+
+  subgraph cluster_feedback {
+    label="Feedback Path";
+    style="dashed";
+    color="#e65100";
+    fontsize=11;
+
+    client_n   -> lam_api_n  [label="i   POST /recommendations/{id}/feedback\n    { action: ACCEPT|DISMISS|IGNORE }"];
+    lam_api_n  -> firehose_n [label="ii  PutRecord (JSON event)"];
+    firehose_n -> s3_fb_n    [label="iii buffer → Parquet\n(≤60s / 64 MiB)"];
+    lam_api_n  -> ddb_rec_n  [label="iv  UpdateItem\n(SET status=ACCEPTED or DISMISSED;\nno-op for IGNORE)"];
+  }
+
+  // ── READ PATH ────────────────────────────────────────────────────────────
+
+  subgraph cluster_read {
+    label="Read Path";
+    style="dashed";
+    color="#00695c";
+    fontsize=11;
+
+    client_n -> lam_api_n  [label="GET /recommendations?customer_id=..."];
+    lam_api_n -> ddb_rec_n [label="Query GSI (customer-status-index)"];
+    lam_api_n -> client_n  [label="200 recommendations[]", style=dashed];
+  }
+}

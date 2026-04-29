@@ -1,0 +1,136 @@
+digraph rightsizer_architecture {
+  rankdir=TB;
+  graph [
+    fontname="Helvetica",
+    bgcolor="#fafafa",
+    pad="0.8",
+    nodesep="0.6",
+    ranksep="1.0",
+    splines=ortho
+  ];
+  node [fontname="Helvetica", fontsize=10, style="filled,rounded", shape=box, margin="0.2,0.12"];
+  edge [fontname="Helvetica", fontsize=9, color="#555555"];
+
+
+  // ── Data Layer ─────────────────────────────────────────────────────────────
+  subgraph cluster_data {
+    label="Data Layer (pre-existing)";
+    style="filled";
+    fillcolor="#e8f5e9";
+    color="#388e3c";
+    fontname="Helvetica";
+    fontsize=11;
+
+    s3_lake   [label="S3 Data Lake\n(Parquet, partitioned\ncustomer/year/mo/day/hr)", fillcolor="#c8e6c9", color="#388e3c"];
+    glue_cat  [label="Glue\nData Catalog",                                            fillcolor="#c8e6c9", color="#388e3c"];
+    athena    [label="Amazon Athena\nWorkgroup",                                       fillcolor="#c8e6c9", color="#388e3c"];
+    s3_res    [label="S3 Athena\nResults Bucket",                                     fillcolor="#c8e6c9", color="#388e3c"];
+  }
+
+  // ── Queue Layer ────────────────────────────────────────────────────────────
+  subgraph cluster_queues {
+    label="Queue Layer";
+    style="filled";
+    fillcolor="#fff8e1";
+    color="#f57f17";
+    fontsize=11;
+
+    sqs_jobs  [label="SQS\nAnalysis Jobs",    fillcolor="#ffe082", color="#f57f17"];
+    sqs_late  [label="SQS\nLate Data Signals", fillcolor="#ffe082", color="#f57f17"];
+    sqs_dlq   [label="SQS\nDead Letter Queue", fillcolor="#ffcc02", color="#e65100"];
+  }
+
+  // ── Processing Pipeline ────────────────────────────────────────────────────
+  subgraph cluster_pipeline {
+    label="Processing Pipeline";
+    style="filled";
+    fillcolor="#e3f2fd";
+    color="#1565c0";
+    fontsize=11;
+
+    evb       [label="EventBridge\nScheduler\n(hourly)",                fillcolor="#bbdefb", color="#1565c0"];
+    sfn       [label="Step Functions\nExpress Workflow",                 fillcolor="#90caf9", color="#1565c0"];
+    lam_eng   [label="Lambda\nAnalysis Engine\n(score + recommend)",     fillcolor="#bbdefb", color="#1565c0"];
+    lam_wrt   [label="Lambda\nRecommendation Writer\n(idempotent puts)", fillcolor="#bbdefb", color="#1565c0"];
+    lam_late  [label="Lambda\nLate Data Handler",                        fillcolor="#bbdefb", color="#1565c0"];
+  }
+
+  // ── Storage Layer ──────────────────────────────────────────────────────────
+  subgraph cluster_storage {
+    label="Storage Layer (DynamoDB)";
+    style="filled";
+    fillcolor="#f3e5f5";
+    color="#6a1b9a";
+    fontsize=11;
+
+    ddb_rec   [label="DynamoDB\nRecommendations\n(ACTIVE / ACCEPTED / DISMISSED)",  fillcolor="#e1bee7", color="#6a1b9a"];
+    ddb_state [label="DynamoDB\nProcessing State\n(watermarks)",                     fillcolor="#e1bee7", color="#6a1b9a"];
+    ddb_idem  [label="DynamoDB\nIdempotency Keys\n(24h TTL)",                        fillcolor="#e1bee7", color="#6a1b9a"];
+  }
+
+  // ── API Layer ──────────────────────────────────────────────────────────────
+  lam_api [label="Lambda\nAPI Handler", style="filled,rounded", shape=box,
+           fillcolor="#ffe0b2", color="#e65100", fontname="Helvetica", fontsize=10, margin="0.2,0.12"];
+
+  // ── Feedback Store ─────────────────────────────────────────────────────────
+  subgraph cluster_feedback_store {
+    label="Feedback Store";
+    style="filled";
+    fillcolor="#fbe9e7";
+    color="#bf360c";
+    fontsize=11;
+
+    firehose_fb [label="Kinesis Firehose\nfeedback stream\n(60s / 64 MiB buffer)", fillcolor="#ffccbc", color="#bf360c"];
+    s3_fb       [label="S3 Feedback\n(Parquet / SNAPPY\nyear/month/day)",           fillcolor="#ffccbc", color="#bf360c"];
+  }
+
+  // ── Observability ──────────────────────────────────────────────────────────
+  subgraph cluster_obs {
+    label="Observability";
+    style="filled";
+    fillcolor="#e0f2f1";
+    color="#00695c";
+    fontsize=11;
+
+    cw_metrics [label="CloudWatch\nMetrics + Alarms\n+ Dashboard",  fillcolor="#b2dfdb", color="#00695c"];
+    xray       [label="X-Ray\nDistributed Tracing",                  fillcolor="#b2dfdb", color="#00695c"];
+    sns_alert  [label="SNS\nAlert Topic",                             fillcolor="#b2dfdb", color="#00695c"];
+  }
+
+  // ── Edges: API → storage ───────────────────────────────────────────────────
+  lam_api  -> ddb_rec      [xlabel="read recs"];
+  lam_api  -> firehose_fb  [xlabel="PutRecord\n(JSON event)"];
+  firehose_fb -> s3_fb     [xlabel="Parquet\n≤60s buffer"];
+  lam_api  -> sqs_jobs     [xlabel="trigger\nanalysis"];
+
+  // ── Edges: scheduled pipeline ─────────────────────────────────────────────
+  evb      -> sqs_jobs  [xlabel="enqueue\njob"];
+  sqs_jobs -> sfn       [xlabel="start\nexecution"];
+  sfn      -> ddb_idem  [xlabel="check +\nlock"];
+  sfn      -> ddb_state [xlabel="read/write\nwatermark"];
+  sfn      -> athena    [xlabel="submit query\n(.sync)"];
+  athena   -> glue_cat  [xlabel="schema"];
+  athena   -> s3_lake   [xlabel="scan\nParquet"];
+  athena   -> s3_res    [xlabel="write\nresults"];
+  sfn      -> lam_eng   [xlabel="process\nresults"];
+  lam_eng  -> s3_res    [xlabel="read CSV"];
+  lam_eng  -> sfn       [xlabel="recommendations"];
+  sfn      -> lam_wrt   [xlabel="store"];
+  lam_wrt  -> ddb_rec   [xlabel="conditional\nBatchWrite"];
+  sfn      -> sqs_dlq   [xlabel="on failure", style=dashed, color="#c62828"];
+
+  // ── Edges: late data ──────────────────────────────────────────────────────
+  s3_lake  -> sqs_late  [xlabel="S3 Event\nNotification", style=dashed];
+  sqs_late -> lam_late  [xlabel="trigger"];
+  lam_late -> ddb_state [xlabel="check\nwatermark"];
+  lam_late -> sqs_jobs  [xlabel="reprocess\nif within 48h"];
+
+  // ── Edges: data catalog ───────────────────────────────────────────────────
+  s3_lake  -> glue_cat  [xlabel="nightly\ncrawl", style=dashed];
+
+  // ── Edges: observability (dashed to reduce clutter) ───────────────────────
+  lam_eng  -> cw_metrics [xlabel="custom metrics", style=dashed, color="#009688"];
+  lam_api  -> xray       [xlabel="traces",          style=dashed, color="#009688"];
+  sfn      -> cw_metrics [xlabel="exec metrics",    style=dashed, color="#009688"];
+  cw_metrics -> sns_alert [xlabel="alarms",         style=dashed, color="#009688"];
+}

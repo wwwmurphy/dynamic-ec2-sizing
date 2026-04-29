@@ -1,0 +1,185 @@
+digraph rightsizer_cli {
+  rankdir=TB;
+  graph [
+    fontname="Helvetica",
+    bgcolor="#fafafa",
+    pad="0.6",
+    nodesep="0.5",
+    ranksep="0.9"
+  ];
+  node [fontname="Helvetica", fontsize=10, style="filled,rounded", shape=box, margin="0.2,0.12"];
+  edge [fontname="Helvetica", fontsize=9, color="#555555"];
+
+  // ── Entry point ────────────────────────────────────────────────────────────
+  entry [label="rightsizer\n[--api-url] [--api-key]\n[--output table|json|csv]\n[--dry-run] [--verbose]",
+         fillcolor="#546e7a", fontcolor="white", color="#37474f", shape=box];
+
+  // ── Config loader ─────────────────────────────────────────────────────────
+  config [label="config.py\nMerge: flags → env vars → ~/.rightsizer/config.json → defaults",
+          fillcolor="#eceff1", color="#607d8b"];
+
+  // ── HTTP client ───────────────────────────────────────────────────────────
+  client [label="client.py  (ApiClient)\nhttpx + X-Api-Key header\nauto-retry 429/503",
+          fillcolor="#e3f2fd", color="#1565c0"];
+
+  // ── Command groups ────────────────────────────────────────────────────────
+  subgraph cluster_cmds {
+    label="Command Groups";
+    style="filled";
+    fillcolor="#f5f5f5";
+    color="#9e9e9e";
+    fontsize=11;
+
+    cmd_rec    [label="recommendations",  fillcolor="#e8eaf6", color="#3949ab"];
+    cmd_anal   [label="analysis",          fillcolor="#e8eaf6", color="#3949ab"];
+    cmd_cust   [label="customers",         fillcolor="#e8eaf6", color="#3949ab"];
+    cmd_test   [label="test",              fillcolor="#e8eaf6", color="#3949ab"];
+    cmd_health [label="health",            fillcolor="#e8eaf6", color="#3949ab"];
+  }
+
+  // ── Subcommands ───────────────────────────────────────────────────────────
+  subgraph cluster_sub_rec {
+    label="recommendations subcommands";
+    style="filled";
+    fillcolor="#e8eaf6";
+    color="#3949ab";
+    fontsize=10;
+
+    rec_list [label="list\n--customer-id --instance-id\n--status --limit --next-token"];
+    rec_get  [label="get <rec_id>"];
+    rec_fb   [label="feedback <rec_id>\n--action accept|dismiss\n--reason"];
+    rec_appr [label="approve <rec_id>\n--maintenance-window  [future]"];
+  }
+
+  subgraph cluster_sub_anal {
+    label="analysis subcommands";
+    style="filled";
+    fillcolor="#e8eaf6";
+    color="#3949ab";
+    fontsize=10;
+
+    anal_trig [label="trigger\n--customer-id [--instance-id]"];
+    anal_stat [label="status <exec_arn>\n[--wait] [--timeout]"];
+  }
+
+  subgraph cluster_sub_test {
+    label="test subcommands";
+    style="filled";
+    fillcolor="#e8eaf6";
+    color="#3949ab";
+    fontsize=10;
+
+    test_run  [label="run\n--customer-id --instance-id\n--scenario full|readonly|feedback\n--assert\n--report console|json\n--report-file"];
+    test_list [label="list-scenarios"];
+  }
+
+  // ── Scenario engine ───────────────────────────────────────────────────────
+  subgraph cluster_engine {
+    label="Scenario Engine (test_runner.py)";
+    style="filled";
+    fillcolor="#e0f7fa";
+    color="#00838f";
+    fontsize=11;
+
+    scenario_full [label="full.py\nSteps 1-8\n(trigger → poll → list\n→ get → feedback\n→ verify → summary)"];
+    scenario_ro   [label="readonly.py\nSteps 1, 4, 5, 8\n(no mutations)"];
+    scenario_fb   [label="feedback.py\nSteps 1, 4, 6, 7\n(feedback loop only)"];
+    test_report   [label="TestReport\ndataclass\npassed / failed\nsteps[]", shape=note, fillcolor="#b2ebf2"];
+  }
+
+  // ── Output formatters ─────────────────────────────────────────────────────
+  subgraph cluster_fmt {
+    label="Output Formatters";
+    style="filled";
+    fillcolor="#f9fbe7";
+    color="#827717";
+    fontsize=11;
+
+    fmt_table [label="table.py\nrich.Table", fillcolor="#f0f4c3", color="#827717"];
+    fmt_json  [label="json_fmt.py\njson.dumps indent=2", fillcolor="#f0f4c3", color="#827717"];
+    fmt_csv   [label="csv_fmt.py\ncsv.DictWriter", fillcolor="#f0f4c3", color="#827717"];
+  }
+
+  // ── Pydantic models ───────────────────────────────────────────────────────
+  subgraph cluster_models {
+    label="Pydantic Models";
+    style="filled";
+    fillcolor="#fce4ec";
+    color="#ad1457";
+    fontsize=11;
+
+    mod_rec  [label="Recommendation\ncurrent_type, recommended_type\nconfidence, status\nestimated_savings_usd", fillcolor="#f8bbd0", color="#ad1457"];
+    mod_job  [label="AnalysisJob\nexecution_arn, status\nstarted_at", fillcolor="#f8bbd0", color="#ad1457"];
+    mod_fb   [label="Feedback\naction, reason\ntimestamp", fillcolor="#f8bbd0", color="#ad1457"];
+  }
+
+  // ── parse_report.py ───────────────────────────────────────────────────────
+  parse_rpt [label="tools/parse_report.py\nstdlib only\nreads results.json\nexits 1 if failed > 0",
+             fillcolor="#fff9c4", color="#f9a825"];
+
+  // ── API endpoints (right side) ────────────────────────────────────────────
+  subgraph cluster_api_eps {
+    label="REST API Endpoints";
+    style="filled";
+    fillcolor="#e8f5e9";
+    color="#388e3c";
+    fontsize=11;
+
+    ep_list   [label="GET /v1/recommendations",          fillcolor="#c8e6c9", color="#388e3c"];
+    ep_get    [label="GET /v1/recommendations/{id}",      fillcolor="#c8e6c9", color="#388e3c"];
+    ep_fb     [label="POST /v1/recommendations/{id}/feedback", fillcolor="#c8e6c9", color="#388e3c"];
+    ep_appr   [label="POST /v1/recommendations/{id}/approve",  fillcolor="#c8e6c9", color="#388e3c"];
+    ep_summ   [label="GET /v1/customers/{id}/summary",    fillcolor="#c8e6c9", color="#388e3c"];
+    ep_trig   [label="POST /v1/analysis/trigger",         fillcolor="#c8e6c9", color="#388e3c"];
+    ep_stat   [label="GET /v1/analysis/jobs/{arn}",       fillcolor="#c8e6c9", color="#388e3c"];
+    ep_health [label="GET /v1/health",                    fillcolor="#c8e6c9", color="#388e3c"];
+  }
+
+  // ── Wiring ────────────────────────────────────────────────────────────────
+  entry -> config    [label="initialise"];
+  config -> client   [label="inject"];
+  entry -> cmd_rec;
+  entry -> cmd_anal;
+  entry -> cmd_cust;
+  entry -> cmd_test;
+  entry -> cmd_health;
+
+  cmd_rec  -> rec_list;
+  cmd_rec  -> rec_get;
+  cmd_rec  -> rec_fb;
+  cmd_rec  -> rec_appr;
+  cmd_anal -> anal_trig;
+  cmd_anal -> anal_stat;
+  cmd_test -> test_run;
+  cmd_test -> test_list;
+
+  test_run -> scenario_full [label="--scenario full"];
+  test_run -> scenario_ro   [label="--scenario readonly"];
+  test_run -> scenario_fb   [label="--scenario feedback"];
+  scenario_full -> test_report;
+  scenario_ro   -> test_report;
+  scenario_fb   -> test_report;
+  test_report   -> fmt_json  [label="--report json"];
+  test_report   -> fmt_table [label="--report console"];
+  fmt_json      -> parse_rpt [label="results.json → CI gate"];
+
+  // commands → client → API
+  rec_list  -> client -> ep_list;
+  rec_get   -> client -> ep_get;
+  rec_fb    -> client -> ep_fb;
+  rec_appr  -> client -> ep_appr;
+  anal_trig -> client -> ep_trig;
+  anal_stat -> client -> ep_stat;
+  cmd_cust  -> client -> ep_summ;
+  cmd_health -> client -> ep_health;
+
+  // formatters receive response bodies
+  client -> fmt_table [label="table output", style=dashed];
+  client -> fmt_json  [label="json output",  style=dashed];
+  client -> fmt_csv   [label="csv output",   style=dashed];
+
+  // models validate responses
+  client -> mod_rec [label="validate", style=dashed];
+  client -> mod_job [label="validate", style=dashed];
+  client -> mod_fb  [label="validate", style=dashed];
+}

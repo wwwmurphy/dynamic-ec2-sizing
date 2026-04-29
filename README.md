@@ -13,7 +13,7 @@ and capture user feedback as a training signal for future ML personalization.
 |---|---|
 | [`rightsizing.md`](rightsizing.md) | Full written architecture: components, data flow, idempotency, windowing, observability, tradeoffs |
 | [`cli-design.md`](cli-design.md) | Design of the `rightsizer` CLI — end-to-end test harness and developer tool |
-| [`diagrams/`](diagrams/) | Graphviz source files for all diagrams |
+| [`diagrams/`](diagrams/) | Graphviz source files for all diagrams plus rendered SVG for each |
 | [`terraform/`](terraform/) | AWS infrastructure as Terraform HCL |
 
 ---
